@@ -147,10 +147,11 @@ logging.basicConfig(
 # ---- Configuration: read API endpoints from settings.ini --------------
 
 config = configparser.ConfigParser()       # create config reader
-config.read('settings.ini')                # load ini file from cwd
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+config.read(os.path.join(BASE_DIR, 'settings.ini'))  # load ini file next to this script
 NIST_URL = config['API_ENDPOINTS']['nist_url']    # NVD score endpoint (+ cveId=)
 CIRCL_URL = config['API_ENDPOINTS']['circl_url']  # CIRCL description endpoint
-NIST_API_KEY = config['API_ENDPOINTS'].get('nist_api_key','') # Safely load key if it exists
+NIST_API_KEY = os.environ.get('NVD_API_KEY', '')  # optional; never stored in the repo
 KEV_URL = config['API_ENDPOINTS'].get('kev_url','') # CISA KEV catalog (no key needed)
 
 # ---- Tunables ---------------------------------------------------------
@@ -311,8 +312,8 @@ def get_cve_details(cve_id):
 
 
 def get_cvss_score(cve_id):
-    """Hit the NIST NVD API and return the CVSS base score (tries v3.1 -> v3.0 -> v2)."""
-    if not cve_id or str(cve_id).lower() == "None":                                    # guard: no CVE to look up
+    """Hit the NIST NVD API and return the CVSS base score (tries v3.1 -> v3.0 -> v4.0 -> v2)."""
+    if not cve_id or str(cve_id).lower() == "none":                                    # guard: no CVE to look up
         return 0.0
     info(f"Fetching CVSS score for {cve_id} from NIST...")  # status line
 
@@ -329,7 +330,7 @@ def get_cvss_score(cve_id):
             vuln_data = response.json().get("vulnerabilities", [])   # list matches
             if vuln_data:                                            # at least one match
                 metrics = vuln_data[0].get("cve", {}).get("metrics", {})   # scoring block
-                for key in ("cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):  # newest first
+                for key in ("cvssMetricV31", "cvssMetricV30", "cvssMetricV40", "cvssMetricV2"):  # newest first
                     if key in metrics:                               # this version exists
                         return metrics[key][0]["cvssData"]["baseScore"]   # return its score
         elif response.status_code == 429:                            # rate limited
@@ -415,6 +416,17 @@ def kev_lookup(cve_id, kev_data):
     if not cve_id or not kev_data:                              # guard: nothing to check
         return None
     return kev_data.get(cve_id)
+
+
+TARGET_PATTERN = re.compile(
+    r"^(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:/[0-9]{1,2})?$|^[a-zA-Z0-9][a-zA-Z0-9.-]*\.[a-zA-Z]{2,}$|^localhost$"
+)
+
+
+def valid_target(target):
+    """True for an IPv4 address, a CIDR range, or a hostname. Anything else could
+    be read by nmap as extra command-line options."""
+    return bool(TARGET_PATTERN.match(target))
 
 
 def scan_target(target):
@@ -520,7 +532,10 @@ if __name__ == "__main__":
 
         # If the operator passed an IP via command line, skip the menu
 
-        target = sys.argv[1]
+        target = sys.argv[1].strip()
+        if not valid_target(target):
+            bad("Error: Invalid IP, Subnet, or hostname format.")
+            sys.exit(1)
     else:
         while True:
             print("\n" + c("=== TARGET SELECTION MENU ===", CYAN))
@@ -542,8 +557,7 @@ if __name__ == "__main__":
 
                 # Regex validation before accepting the custom input
 
-                ip_pattern = re.compile(r"^(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:/[0-9]{1,2})?$|^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
-                if not ip_pattern.match(target):
+                if not valid_target(target):
                     bad("Error: Invalid IP, Subnet, or hostname format. Please try again.")
                     continue # Loops them back to the menu
                 break
@@ -771,11 +785,11 @@ if __name__ == "__main__":
         # Pass the dashboard summary data AND the dynamic filenames directly into the PDF script
 
         subprocess.run([
-            sys.executable, "report.py",
+            sys.executable, os.path.join(BASE_DIR, "report.py"),
             target, str(len(services)), str(vuln_services),
             str(total_cves), str(top_score), label, str(runtime),
             csv_filename, pdf_filename
-        ])
+        ], check=True)
         logging.info(f"PDF report generated successfully: {pdf_filename}")
     except Exception as e:
         bad(f"Failed to automatically generate PDF report: {e}")
