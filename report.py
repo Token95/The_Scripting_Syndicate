@@ -35,6 +35,16 @@ from fpdf import FPDF
 # [+] ENHANCEMENT: AUTOMATED PDF REPORT GENERATOR WITH COLOR DASHBOARD
 # =======================================================================
 
+def pdf_safe(text):
+    """The built-in PDF fonts only cover Latin-1. CVE text often has curly quotes
+    and dashes, which would otherwise stop the report with an encoding error."""
+    text = str(text)
+    for old, new in {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+                     "\u2013": "-", "\u2014": "-", "\u2026": "...", "\u2022": "-"}.items():
+        text = text.replace(old, new)
+    return text.encode("latin-1", "replace").decode("latin-1")
+
+
 class PDFReport(FPDF):
     def header(self):
         current_date = datetime.now().strftime("%B %d, %Y")
@@ -117,7 +127,7 @@ def generate_pdf(csv_file, pdf_file, stats):
     with open(csv_file, mode="r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
-            findings.append(row)
+            findings.append({key: pdf_safe(value) for key, value in row.items()})
 
     stats['kev_count'] = str(sum(1 for f in findings if f.get("CISA KEV") == "Yes"))
 

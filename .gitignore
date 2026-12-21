@@ -1,5 +1,13 @@
-# Ignore output files
+# Script output
 operator.log
 scan_report_*.csv
 Executive_Report_*.pdf
+kev_cache.json
+
+# Python and editor files
 __pycache__/
+.venv/
+.idea/
+
+# Secrets
+.env
